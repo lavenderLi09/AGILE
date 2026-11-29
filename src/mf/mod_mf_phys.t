@@ -1139,6 +1139,16 @@ contains
     ! Calculate div B
     ixp^L=ixO^L^LADD1;
     call get_divb(wCT,ixI^L,ixp^L,divb,mf_divb_nth)
+    {^IFTHREED
+    ! Scalar divergence must be even across the mapped pole. Existing magnetic
+    ! ghosts already carry the opposite-longitude field; no new MPI is needed.
+    if (coordinate==spherical.and..not.stagger_grid.and.typediv=='central') then
+      if ((poleB(1,2).and.x(ixpmin1,ixpmin2,ixpmin3,2)<0d0).or. &
+          (poleB(2,2).and.x(ixpmin1,ixpmax2,ixpmin3,2)>dpi)) then
+        call linde_pole_divergence(wCT(ixI^S,mag(1:ndir)),ixI^L,ixp^L,divb)
+      end if
+    end if
+    }
 
     ! for AMR stability, retreat one cell layer from the boarders of level jump
     {do i^DB=-1,1\}
@@ -1190,6 +1200,40 @@ contains
     end do
 
   end subroutine add_source_linde
+
+  {^IFTHREED
+  subroutine linde_pole_divergence(b,ixI^L,ixD^L,divb)
+    use mod_global_parameters
+    integer, intent(in) :: ixI^L, ixD^L
+    double precision, intent(in) :: b(ixI^S,ndir)
+    double precision, intent(inout) :: divb(ixI^S)
+    integer :: ir, jt, kp, side
+    double precision :: phi_flux
+
+    ! With positive geometric areas, the azimuthal contribution alone has
+    ! the wrong orientation outside [0,pi]. Reverse it in scalar ghosts:
+    ! D_even = D_original - 2 D_phi. This equals the mapped physical stencil
+    ! for mirrored polar cells and the central, centred face interpolation.
+    if (stretched_dim(3).and.stretch_uncentered) &
+      call mpistop('Linde polar correction requires centred phi interpolation')
+    do side=1,2
+      if (.not.poleB(side,2)) cycle
+      jt=ixDmin2
+      if (side==2) jt=ixDmax2
+      if (block%x(ixDmin1,jt,ixDmin3,2)>=0d0.and. &
+          block%x(ixDmin1,jt,ixDmin3,2)<=dpi) cycle
+      do kp=ixDmin3,ixDmax3
+        do ir=ixDmin1,ixDmax1
+          phi_flux=half*( &
+            block%surfaceC(ir,jt,kp,3)*(b(ir,jt,kp,3)+b(ir,jt,kp+1,3)) &
+           -block%surfaceC(ir,jt,kp-1,3)*(b(ir,jt,kp-1,3)+b(ir,jt,kp,3))) &
+           /block%dvolume(ir,jt,kp)
+          divb(ir,jt,kp)=divb(ir,jt,kp)-2d0*phi_flux
+        end do
+      end do
+    end do
+  end subroutine linde_pole_divergence
+  }
 
 
   !> get dimensionless div B = |divB| * volume / area / |B|
